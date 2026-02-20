@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vokabel-Trainer Pro</title>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+    <style>
+        :root { --primary: #3498db; --success: #2ecc71; --error: #e74c3c; --bg: #f4f7f6; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); display: flex; justify-content: center; padding: 20px; }
+        .container { background: white; padding: 2rem; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); width: 100%; max-width: 500px; text-align: center; }
+        .hidden { display: none; }
+        
+        /* Buttons */
+        button { padding: 12px 24px; border: none; border-radius: 8px; cursor: pointer; font-size: 1rem; transition: 0.3s; margin: 5px; }
+        .btn-main { background: var(--primary); color: white; width: 100%; font-size: 1.2rem; }
+        .btn-correct { background: var(--success); color: white; flex: 1; }
+        .btn-wrong { background: var(--error); color: white; flex: 1; }
+
+        /* Timer Bar */
+        .timer-container { width: 100%; height: 10px; background: #ddd; border-radius: 5px; margin: 20px 0; overflow: hidden; }
+        .timer-bar { height: 100%; background: var(--primary); width: 100%; transition: width 7s linear; }
+
+        /* Vokabel Anzeige */
+        .word-display { font-size: 2.5rem; margin: 40px 0; font-weight: bold; min-height: 80px; }
+        .stats { margin-top: 20px; font-size: 0.9rem; color: #666; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Vokabel-Trainer</h2>
+    
+    <div id="setup-area">
+        <p>Lade ein Bild oder eine CSV-Datei hoch:</p>
+        <input type="file" id="file-input" class="hidden" accept="image/*,.csv,.txt">
+        <button class="btn-main" onclick="document.getElementById('file-input').click()">Datei auswählen</button>
+        <p id="status-msg"></p>
+    </div>
+
+    <div id="learn-area" class="hidden">
+        <div id="phase-preview">
+            <div class="word-display" id="german-word" onclick="startQuizPhase()">-</div>
+            <p>Klicke auf das Wort zum Starten (7s Zeit)</p>
+        </div>
+
+        <div id="phase-quiz" class="hidden">
+            <div class="word-display" id="english-word">?</div>
+            <div class="timer-container"><div id="bar" class="timer-bar"></div></div>
+            <div style="display:flex;">
+                <button class="btn-wrong" onclick="handleAnswer(false)">Falsch</button>
+                <button class="btn-correct" onclick="handleAnswer(true)">Richtig</button>
+            </div>
+        </div>
+
+        <div class="stats">
+            Richtig: <span id="stat-right">0</span> | Falsch: <span id="stat-wrong">0</span> | Übrig: <span id="stat-left">0</span>
+        </div>
+    </div>
+</div>
+
+<script>
+    let vocabulary = [];
+    let correctCount = 0;
+    let wrongCount = 0;
+    let timerTimeout;
+
+    const fileInput = document.getElementById('file-input');
+    const statusMsg = document.getElementById('status-msg');
+
+    fileInput.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        statusMsg.innerText = "Verarbeite Daten...";
+        
+        if (file.type.startsWith('image/')) {
+            // OCR Analyse
+            const { data: { text } } = await Tesseract.recognize(file, 'deu+eng');
+            processRawText(text);
+        } else {
+            // Text/CSV Analyse
+            const reader = new FileReader();
+            reader.onload = (e) => processRawText(e.target.result);
+            reader.readAsText(file);
+        }
+    });
+
+    function processRawText(text) {
+        const lines = text.split('\n');
+        vocabulary = lines.map(line => {
+            const parts = line.split(/[;,\t]/); // Trennung durch Semikolon, Komma oder Tab
+            if (parts.length >= 2) {
+                return { en: parts[0].trim(), de: parts[1].trim() };
+            }
+            return null;
+        }).filter(item => item !== null);
+
+        if (vocabulary.length > 0) {
+            startLearning();
+        } else {
+            statusMsg.innerText = "Keine Vokabeln gefunden. Format prüfen!";
+        }
+    }
+
+    function startLearning() {
+        document.getElementById('setup-area').classList.add('hidden');
+        document.getElementById('learn-area').classList.remove('hidden');
+        showNextWord();
+    }
+
+    function showNextWord() {
+        if (vocabulary.length === 0) {
+            alert("Super! Alle Wörter gelernt.");
+            location.reload();
+            return;
+        }
+        updateStats();
+        document.getElementById('phase-preview').classList.remove('hidden');
+        document.getElementById('phase-quiz').classList.add('hidden');
+        document.getElementById('german-word').innerText = vocabulary[0].de;
+    }
+
+    function startQuizPhase() {
+        document.getElementById('phase-preview').classList.add('hidden');
+        document.getElementById('phase-quiz').classList.remove('hidden');
+        document.getElementById('english-word').innerText = vocabulary[0].en;
+        
+        // Timer Animation zurücksetzen und starten
+        const bar = document.getElementById('bar');
+        bar.style.transition = 'none';
+        bar.style.width = '100%';
+        setTimeout(() => {
+            bar.style.transition = 'width 7s linear';
+            bar.style.width = '0%';
+        }, 10);
+
+        timerTimeout = setTimeout(() => {
+            handleAnswer(false); // Automatischer Fail nach 7s
+        }, 7000);
+    }
+
+    function handleAnswer(isCorrect) {
+        clearTimeout(timerTimeout);
+        const currentCard = vocabulary.shift();
+
+        if (isCorrect) {
+            correctCount++;
+        } else {
+            wrongCount++;
+            vocabulary.push(currentCard); // Hinten anstellen
+        }
+
+        updateStats();
+        showNextWord();
+    }
+
+    function updateStats() {
+        document.getElementById('stat-right').innerText = correctCount;
+        document.getElementById('stat-wrong').innerText = wrongCount;
+        document.getElementById('stat-left').innerText = vocabulary.length;
+    }
+</script>
+
+</body>
+</html>
